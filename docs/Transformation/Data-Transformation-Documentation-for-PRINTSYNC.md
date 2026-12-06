@@ -181,7 +181,7 @@ cannot resolve a surrogate key that does not exist yet.
 3  dim_date                  M-01          generated, not derived
 4  dim_branch                M-02, M-05    upsert, SCD Type 2
 5  dim_item                  M-03, M-05    upsert, SCD Type 2
-6  dim_order_status          M-04          seeded by migration 003, never derived
+6  dim_order_status          M-04          seeded by migrations 003 and 005, never derived
 7  fct_daily_sales           A-01          delete-and-insert by business_date
 8  fct_daily_product_demand  A-02          delete-and-insert by business_date
 9  fct_daily_stock_snapshot  A-07          delete-and-insert for the target date only
@@ -375,7 +375,7 @@ row is a recomputation, not a record to choose between.
 | S-14 | `sales_transactions.payment_method` | same three values | same three codes; used only to cross-check the split from `payments` (B-06) | Warning, not a reject — the header value is not the measure |
 | S-15 | `sales_transactions.status` | `completed` (851), `voided` (16) | `LIVE`, `VOID` | Quarantine (C-15) |
 | S-16 | `payments.status` | `captured` (851), `voided` (16) | `LIVE`, `VOID` | Quarantine (C-15) |
-| S-17 | `orders.status` | `Pending`, `Designing`, `In Production`, `Ready for Pickup`, `Completed`, `Delivered` | The same six names, with `status_order` 1–6 and `is_backlog` / `is_terminal` flags | Quarantine (C-16) |
+| S-17 | `orders.status` | At profile: `Pending`, `Designing`, `In Production`, `Ready for Pickup`, `Completed`, `Delivered`. The source now allows `Pending`, `In Production`, `In Transit`, `Delivered`, `Cancelled` | Eight seeded names: the six original keys plus `In Transit` (7, backlog) and `Cancelled` (8, terminal). The three no longer produced at source remain so historical facts still resolve. Migration 005 | Quarantine (C-16); T16 fails the batch on an unseeded status |
 | S-18 | `inventory_items.uom` | `pc` (15 of 15) | Lower-cased and trimmed, kept as a **label only** | Never used in arithmetic — F-08 shows it does not describe the real unit |
 | S-19 | Currency | `₱` on both settings rows | Carried on `dim_branch.currency_symbol`, not on any measure | — |
 | S-20 | VAT rate | A configurable setting, **12 by default**, and **0 is legal** — the shop may zero-rate a sale | `dim_branch.vat_rate = 12.00`, interpreted as **12 per cent**, not 0.12 | A rate above 100 is refused by the column's own check constraint; a rate of 0 is not an error, and T6 accepts a sale recorded with no tax as conformant rather than counting it as a mismatch |
@@ -489,7 +489,7 @@ the shop can see how much it voided, not just what it kept.
 | M-01 | `dim_date` | Generated for every date in `[batch_window_start - DEMAND_WINDOW_DAYS, business_date]`, so the trailing demand window in B-13 always has dates to join. `INSERT … ON CONFLICT (date_key) DO NOTHING` — a date is never rewritten. |
 | M-02 | `dim_branch` | SCD **Type 2**. Attributes: `code`, `name`, `is_active`, `vat_rate`, `currency_symbol`, `time_zone`. Compared against the current version each batch; a difference closes the current version (`valid_to = effective_date`, `is_current = false`) and opens a new one (`valid_from = effective_date`). **`effective_date` is the earliest day in the batch on which this branch sold anything, not the batch's business date.** The window reaches back further than the business date (M-06), and a version has to be in force on the day a sale happened; dating it at the business date leaves the look-back days uncovered, and the fact that reads them fails. A branch with no sale in the batch falls back to the business date. `branch_key` is assigned once, on first insert, and survives every later version and every rerun. |
 | M-03 | `dim_item` | SCD **Type 2**. Attributes: `item_name`, `inventory_item_id`, `sku`, `category`, `uom`, `unit_price`, `unit_cost`, `is_catalogue_item`. A price or cost change, or a product being added to the catalogue, opens a new version. Version dates are anchored exactly as M-02: **`valid_from` is the earliest day this product was sold in the batch**, and a catalogue product that did not sell falls back to the business date — otherwise a product first sold on a look-back day has no version on the day it was sold, and J-01 fails. A version left at a later date by an earlier failed attempt is **moved back**, not duplicated, so a retry repairs the dimension instead of colliding with it. `stock_on_hand` is deliberately **not** an attribute — it changes daily, and versioning on it would create a new dimension row every night for every product (P7). |
-| M-04 | `dim_order_status` | **Static.** Seeded by migration `003` with the six statuses, their funnel order, and their backlog/terminal flags. Never derived from the batch, so a seventh status fails T16 instead of quietly becoming a dimension row. |
+| M-04 | `dim_order_status` | **Static.** Seeded by migration `003` with the six statuses originally profiled, and extended by `005` with `In Transit` and `Cancelled` after the source's domain changed. Never derived from the batch, so an unseeded status fails T16 instead of quietly becoming a dimension row. |
 | M-05 | Surrogate keys | `bigint GENERATED BY DEFAULT AS IDENTITY` for `branch_key` and `item_key`; `smallint` for `status_key`; `date` for `date_key`. Assigned by the database, never computed by the transformation, so two concurrent batches cannot mint the same key. |
 | M-06 | Version validity | `valid_from` is **inclusive**, `valid_to` is **exclusive**, and `valid_to IS NULL` means "still current". A fact row joins the version where `valid_from <= business_date < valid_to`. Half-open intervals are used because a closed interval makes the boundary day belong to two versions. |
 | M-07 | SCD Type 1 where history is worthless | `dim_item.category` corrections for a mis-categorised product are still Type 2 here, because the dimension is small and a category change genuinely changes how history should be read. The exception is `'Uncategorised'` (C-04), which is a default, not a change. |
@@ -502,7 +502,7 @@ the shop can see how much it voided, not just what it kept.
 | A-02 | `fct_daily_product_demand` | `business_date × branch_key × item_key` | `line_count`, `quantity_sold`, `line_revenue`, `discount_total`, `revenue`, `cogs`, `is_costed`, `demand_window_days`, `avg_daily_demand`, `forecast_demand_30d` | Live lines grouped by product |
 | A-03 | `fct_daily_order_status` | `business_date × branch_key × status_key` | `order_count`, `order_value`, `custom_order_count`, `avg_order_value` | Orders raised that day, grouped by status |
 | A-04 | `fct_daily_product_demand` | **Only products that sold** — no densification | all of A-02 | A zero row would be indistinguishable from a day the batch never processed. The unsold items a reorder decision needs are in the stock snapshot (A-07), which is where stock belongs. |
-| A-05 | `fct_daily_order_status` | **Densified** — all six statuses appear for every `(date, branch)` that has at least one order | all of A-03 | A funnel with a missing step reads as a broken funnel. A branch with no orders at all gets no rows, so "no orders" is not confused with "no data". |
+| A-05 | `fct_daily_order_status` | **Densified** — all eight seeded statuses appear for every `(date, branch)` that has at least one order | all of A-03 | A funnel with a missing step reads as a broken funnel. A branch with no orders at all gets no rows, so "no orders" is not confused with "no data". |
 | A-06 | `fct_daily_sales` | **Not** densified — a row exists for every `(date, branch)` that appears in the batch's sales rows, including a day whose sales were all voided | all of A-01 | A day with zero revenue because everything was voided is a real, reportable fact (`transaction_count = 0`, `voided_count = 4` on 2026-10-02). A day with no sales at all is recorded by the extraction's closed-day flag, not invented here. |
 | A-07 | `fct_daily_stock_snapshot` | `business_date × branch_key × item_key` — **every catalogue item in the branch, target date only** | `stock_on_hand`, `reorder_level`, `stock_status`, `recommended_reorder` | The only fact written for one date instead of four. Demand is rebuilt for the whole look-back because voids change it; stock is a snapshot of the night the batch ran, and rebuilding an old date's stock with tonight's catalogue would destroy the record of what was on the shelf then (D10). |
 
@@ -584,15 +584,15 @@ Types, nullability and keys are the contract; a column not listed here does not 
 | `valid_to` | `date` | yes | | Exclusive; NULL = current |
 | `is_current` | `boolean` | no | | Exactly one true per `item_ref` (T15) |
 
-**`dim_order_status`** — six rows, seeded.
+**`dim_order_status`** — eight rows, seeded by migrations `003` and `005`. The three statuses the source no longer produces remain for historical facts.
 
 | Column | Type | Null | Key | Note |
 | --- | --- | --- | --- | --- |
-| `status_key` | `smallint` | no | PK | 1–6 |
+| `status_key` | `smallint` | no | PK | 1–8 |
 | `status_name` | `text` | no | unique | The source spelling |
 | `status_order` | `smallint` | no | | Funnel position, 1 = `Pending` |
-| `is_backlog` | `boolean` | no | | Work still in hand: Pending, Designing, In Production, Ready for Pickup |
-| `is_terminal` | `boolean` | no | | Completed, Delivered |
+| `is_backlog` | `boolean` | no | | Work still in hand: Pending, Designing, In Production, Ready for Pickup, In Transit |
+| `is_terminal` | `boolean` | no | | Completed, Delivered, Cancelled |
 
 **`fct_daily_sales`** — one row per `business_date × branch`.
 
@@ -776,7 +776,7 @@ contract (Stage 1 §6.1); nothing here reads PRINTSYNC.
 | — (derived) | `dim_item.is_catalogue_item` | — | `boolean` | `inventory_item_id IS NOT NULL` |
 | — (generated) | `dim_item.item_key` | — | `bigint` | Surrogate, assigned once (M-05) |
 | — (batch date) | `dim_item.valid_from`, `valid_to`, `is_current` | — | `date` / `boolean` | SCD Type 2 (M-03, M-06) |
-| — (migration 003) | `dim_order_status.*` | — | `smallint` / `text` / `boolean` | Seeded, never derived (M-04) |
+| — (migrations 003, 005) | `dim_order_status.*` | — | `smallint` / `text` / `boolean` | Seeded, never derived (M-04) |
 
 **`fct_daily_sales`**
 
@@ -1318,6 +1318,7 @@ nothing; these are the failures this pipeline will actually have.
 | 1.10 | 31 October 2026 | **The `SKIPPED` decision is withdrawn, because it was never built and should not be.** §10.1 listed it for "the same `batch_id` already succeeded and the handover is unchanged", by analogy with Stage 1's V3 — but the string appears nowhere in `psync_transform`, and a re-run rebuilds and publishes the same rows. The row now says that plainly, §10.2 no longer lists a role for it, and a note records why the shortcut stays refused: this stage's output depends on rules that live in this repository, so "already ran" is not evidence that "would produce the same answer", and `code_version` is too coarse to tell a rule change from a re-run. §8's column table says the constraint still accepts the value, which it does. No rule, threshold, check or grain changed. |
 | 1.11 | 1 November 2026 | **The narrative names its stage on every line.** §8's sample line read `time \| level \| step \| message`, which only tells you the stage if you already know the filename — and both stages' logs share `data/logs/`. Every line now carries `[Transformation]` after the level, and the JSON record carries `"stage": "transformation"`, so a file or a line found on its own says what it is. No rule, threshold, check or grain changed. |
 | 1.12 | 1 November 2026 | **Two checks were measuring the wrong thing, found by running against the live PRINTSYNC data.** T13 counted every fact row outside the batch window — which is every *other* night's row — so a batch run more than `LOOKBACK_DAYS` after the previous one was rejected for rows it never wrote. The facts carry no batch column, so the check now compares the rows the builders reported writing with the rows present in the window, plus both directions of the date-set comparison: a date read but not published, and a date published but never read. T6 required every completed sale's tax to equal the rate in force, but the rate is a setting the shop may put at 0 (S-20), and two of the ten live sales were zero-rated; a sale with no tax is now conformant. S-20 said a rate of 0 or above 100 fails T6, which was wrong twice: 0 is legal, and above 100 is refused by the column's check constraint, not by the check. No rule, threshold, grain or acceptance criterion changed. |
+| 1.13 | 6 December 2026 | **The order-status domain changed at source.** A read of the live PRINTSYNC schema showed `orders.status` now constrained to `Pending`, `In Production`, `In Transit`, `Delivered` and `Cancelled`, while the static dimension still held the six values profiled in October. `In Transit` and `Cancelled` had no row, so T16 — a critical check — would fail any batch containing one; the live database already held an `In Transit` order. Migration `005` appends keys 7 and 8 without renumbering 1–6, so published facts still resolve. S-17, M-04, A-05 and §6.3 record the new domain. No rule, threshold or acceptance criterion changed; the dimension was brought to the source, not given a new invented status. |
 
 ---
 
