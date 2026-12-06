@@ -91,6 +91,25 @@ atomically. `<stem>.log` is the narrative: one line per step with the time and h
 flushed as it happens — which is why a run that fails still says how far it got, ending in an
 `ERROR` line with no record beside it.
 
+## The dashboard
+
+One command turns the warehouse into a page a shop owner can read:
+
+```bash
+python -m psync_load.dashboard                  # data/dashboard/index.html
+python -m psync_load.dashboard --day 2026-10-22 # one business day
+```
+
+It writes a single self-contained HTML file — inline CSS, no JavaScript, no CDN, no build step — so
+it opens on a machine with no database and no network, and prints to A4. Every panel carries one
+line saying what it means, and the last panel is the load ledger: the batch, its verdict, the rows
+loaded and the checks behind them, so no figure on the page is untraceable.
+
+![The dashboard](docs/Load/dashboard-preview.png)
+
+`data/` is git-ignored, so the generated page is not committed — the command is, and the submission
+archive carries the built copy.
+
 ## Repository layout
 
 ```
