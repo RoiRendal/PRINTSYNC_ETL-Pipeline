@@ -126,9 +126,8 @@ COMMENT ON COLUMN dim_item.unit_cost IS
 -- =============================================================================================
 -- dim_order_status                                            (doc section 6.1, rule M-04)
 --
--- Static: seeded here, never derived from a batch. Migration 005 extends this domain after the
--- source changed. An unseeded status at the source fails check T16 instead of quietly becoming a
--- dimension row.
+-- Static: seeded here, never derived from a batch. A seventh status at the source therefore fails
+-- check T16 instead of quietly becoming a dimension row.
 -- =============================================================================================
 CREATE TABLE dim_order_status (
     status_key   smallint PRIMARY KEY,
