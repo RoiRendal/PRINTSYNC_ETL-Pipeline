@@ -6,7 +6,9 @@ Nothing is hard-coded, and no credential is ever committed.
 Two databases are named here, and they must never be confused:
 
 * ``PSYNC_SOURCE_DSN`` - PRINTSYNC's operational database, reached with a read-only login.
-* ``PSYNC_TARGET_DSN`` - the pipeline's own database, ``psync_analytics``.
+* ``PSYNC_TARGET_DSN`` - the pipeline's own database, currently ``psync_analytics_live``.
+  It need not be local: Stages 1 and 2 accept any PostgreSQL DSN, including a Supabase
+  session pooler with ``sslmode=require`` (see ``.env.example``).
 
 The pipeline never writes to the source (doc section 1.6).
 """
