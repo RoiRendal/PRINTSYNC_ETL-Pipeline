@@ -52,7 +52,7 @@ PRIMARY_KEY: dict[str, tuple[str, ...]] = {
     "fct_daily_sales": ("business_date", "branch_key"),
     "fct_daily_product_demand": ("business_date", "branch_key", "item_key"),
     "fct_daily_stock_snapshot": ("business_date", "branch_key", "item_key"),
-    "fct_daily_order_status": ("business_date", "status_key"),
+    "fct_daily_order_status": ("business_date", "branch_key", "status_key"),
 }
 
 # The condition a staged fact row must satisfy to be writable. Written here, over the stage alias
@@ -74,6 +74,7 @@ FK_PREDICATE: dict[str, str] = {
     ),
     "fct_daily_order_status": (
         "exists (select 1 from public.dim_date d where d.date_key = s.business_date) "
+        "and exists (select 1 from public.dim_branch b where b.branch_key = s.branch_key) "
         "and exists (select 1 from public.dim_order_status o where o.status_key = s.status_key)"
     ),
 }
