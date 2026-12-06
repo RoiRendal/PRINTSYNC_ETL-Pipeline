@@ -6,8 +6,9 @@ step nobody asked for.
 
 Two domains, and they are worth keeping apart:
 
-* the **status dimension** is seeded with the six order statuses and never derived from the batch, so
-  a seventh value at the source fails here instead of quietly becoming a dimension row (rule M-04);
+* the **status dimension** is seeded by migrations 003 and 005 and never derived from the batch, so a
+  status the source adds without a migration fails here instead of quietly becoming a dimension row
+  (rule M-04);
 * the **sale and payment statuses** are a two-value domain enforced at the source by `CHECK`
   constraints. This is the same run-time assertion Stage 1 keeps for V5 and V6: the constraint is on
   the other side of the boundary, and a migration could drop it without anyone being told.
