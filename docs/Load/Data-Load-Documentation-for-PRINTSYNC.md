@@ -153,7 +153,114 @@ inside a transaction block.
 | `fct_daily_sales` | Fact | `(business_date, branch_key)` | `date_key`, `branch_key` | Daily sales totals per branch |
 | `fct_daily_product_demand` | Fact | `(business_date, branch_key, item_key)` | `date_key`, `branch_key`, `item_key` | Demand and 30-day forecast per product |
 | `fct_daily_stock_snapshot` | Fact | `(business_date, branch_key, item_key)` | `date_key`, `branch_key`, `item_key` | Stock on hand and reorder recommendation |
-| `fct_daily_order_status` | Fact | `(business_date, status_key)` | `date_key`, `status_key` | Order counts by status |
+| `fct_daily_order_status` | Fact | `(business_date, branch_key, status_key)` | `date_key`, `branch_key`, `status_key` | Order counts by status, per branch |
+
+### 2.1b Entity relationship diagram
+
+The eight reporting tables form a star: four dimensions, each keyed by a surrogate or a natural key,
+and four facts whose composite primary keys are made of those keys. The three bookkeeping tables sit
+beside the star — they describe the load, not the business, and nothing joins to them.
+
+```mermaid
+erDiagram
+    dim_date {
+        date date_key PK
+        smallint year
+        smallint month
+        boolean is_weekend
+    }
+    dim_branch {
+        bigint branch_key PK
+        uuid branch_id
+        text code
+        date valid_from
+        date valid_to
+        boolean is_current
+    }
+    dim_item {
+        bigint item_key PK
+        text item_ref
+        text item_name
+        text category
+        date valid_from
+        date valid_to
+        boolean is_current
+    }
+    dim_order_status {
+        smallint status_key PK
+        text status_name
+        smallint status_order
+    }
+    fct_daily_sales {
+        date business_date PK,FK
+        bigint branch_key PK,FK
+        integer transaction_count
+        numeric net_revenue
+        numeric tax_total
+        numeric voided_amount
+        text load_batch_id
+    }
+    fct_daily_product_demand {
+        date business_date PK,FK
+        bigint branch_key PK,FK
+        bigint item_key PK,FK
+        integer quantity_sold
+        numeric revenue
+        numeric forecast_demand_30d
+    }
+    fct_daily_stock_snapshot {
+        date business_date PK,FK
+        bigint branch_key PK,FK
+        bigint item_key PK,FK
+        integer stock_on_hand
+        integer reorder_level
+        text stock_status
+    }
+    fct_daily_order_status {
+        date business_date PK,FK
+        bigint branch_key PK,FK
+        smallint status_key PK,FK
+        integer order_count
+        numeric order_value
+    }
+    load_runs {
+        uuid run_id PK
+        text batch_id
+        text table_name
+        text load_status
+        text decision
+    }
+    load_rejects {
+        bigint reject_id PK
+        text batch_id
+        text table_name
+        text rule_id
+    }
+    load_validation_results {
+        text batch_id PK
+        text check_id PK
+        text status
+    }
+
+    dim_date ||--o{ fct_daily_sales : "business_date"
+    dim_branch ||--o{ fct_daily_sales : "branch_key"
+    dim_date ||--o{ fct_daily_product_demand : "business_date"
+    dim_branch ||--o{ fct_daily_product_demand : "branch_key"
+    dim_item ||--o{ fct_daily_product_demand : "item_key"
+    dim_date ||--o{ fct_daily_stock_snapshot : "business_date"
+    dim_branch ||--o{ fct_daily_stock_snapshot : "branch_key"
+    dim_item ||--o{ fct_daily_stock_snapshot : "item_key"
+    dim_date ||--o{ fct_daily_order_status : "business_date"
+    dim_branch ||--o{ fct_daily_order_status : "branch_key"
+    dim_order_status ||--o{ fct_daily_order_status : "status_key"
+```
+
+Read it as: a dimension row may be referenced by many fact rows, and a fact row references exactly
+one row of each dimension it names. That is why the load order in §1.4 is dimensions first — a fact
+cannot be written before the rows it points at exist. The bookkeeping tables are deliberately
+unanchored: `load_runs` records the batch, `load_rejects` records the rows the load refused, and
+`load_validation_results` records the verdict behind them, and none of the three is joined to the
+star.
 
 ### 2.2 Dimensions
 
@@ -212,9 +319,11 @@ keys; `stock_on_hand`, `reorder_level`, `recommended_reorder` integers with non-
 `stock_status text NOT NULL` constrained to the three known statuses. Reason: the shop's stock
 position at the end of the day.
 
-**`fct_daily_order_status`** — `(business_date, status_key)` primary key; foreign keys to
-`dim_date` and `dim_order_status`; integer order counts with non-negative checks. Reason: the order
-funnel by day.
+**`fct_daily_order_status`** — `(business_date, branch_key, status_key)` primary key; foreign keys
+to `dim_date`, `dim_branch` and `dim_order_status`; `order_count`, `custom_order_count` and
+`order_value` with non-negative checks, and a nullable `avg_order_value`. Reason: the order funnel
+by day, per branch — the branch key is part of the key, because two branches run the same funnel
+independently.
 
 ### 2.4 Columns the load depends on
 
@@ -254,7 +363,7 @@ per run. All three are owned by the pipeline and are never read by reports.
 | `fct_daily_sales` | Incremental | `DELETE` where `business_date` in window, bulk `INSERT` | `(business_date, branch_key)` | Roll back whole batch, stop |
 | `fct_daily_product_demand` | Incremental | `DELETE` where `business_date` in window, bulk `INSERT` | `(business_date, branch_key, item_key)` | Roll back whole batch, stop |
 | `fct_daily_stock_snapshot` | Incremental | `DELETE` where `business_date` in window, bulk `INSERT` | `(business_date, branch_key, item_key)` | Roll back whole batch, stop |
-| `fct_daily_order_status` | Incremental | `DELETE` where `business_date` in window, bulk `INSERT` | `(business_date, status_key)` | Roll back whole batch, stop |
+| `fct_daily_order_status` | Incremental | `DELETE` where `business_date` in window, bulk `INSERT` | `(business_date, branch_key, status_key)` | Roll back whole batch, stop |
 
 **Why dimensions are upserted, not replaced.** The first draft of this section said they were
 replaced wholesale, and that is wrong twice over. An upsert sets **every** column, `valid_to` and
@@ -535,3 +644,4 @@ batch.
 | 1.3 | 11 November 2026 | **Facts are staged before they are written.** §3.1 had a fact copied straight into the target after the window delete. A `COPY` that way aborts the whole statement on the first row whose foreign key does not resolve — so a single orphan would have taken the batch down, and `load_rejects` could never have held anything, which is what §5's L7 and L13 exist to report. Facts now land in a temporary table first: resolvable rows are inserted, the rest go to `load_rejects` under rule `L-10`, and L7 reconciles the three counts. Found while implementing the reject path. No rule, threshold, grain or acceptance criterion changed. |
 | 1.4 | 11 November 2026 | **The log stem carries the run id, and a refusal is recorded.** §6.2 said the two files share the stem `<batch_id>` and that "a run that fails never produces one". Both stop being true once retries exist: a retried batch would overwrite the narrative of the attempt that failed — the one worth reading — and a `REJECTED` or `MANUAL REVIEW` verdict is a result, not an absence. The stem is now `<batch_id>_<run_id[:8]>`, and the JSON is written whenever a verdict is reached; only a crash leaves none. §8.1 also separates the two rejection paths: a critical check failure stops immediately, while an infrastructure failure — lock timeout, dropped connection, `COPY` error — is retried three times with 30 s backoff, because re-running a rejected batch would only reject it again for the same reason. Found while wiring the log pair. **§9 gains three rows** — the dimension replace, the retried ledger row and the single-row abort — because all three were found by building the stage rather than by imagining it, and a reader planning a similar pipeline will meet them in that order. No rule, threshold, grain or acceptance criterion changed. |
 | 1.5 | 11 November 2026 | **§9 records the three problems this stage actually hit.** The table listed eleven plausible failures and none of the ones that happened: a wholesale dimension replace breaking the second day's foreign keys, a retried batch refused by the ledger's one-row-per-batch index, and a single unresolvable row aborting an entire `COPY`. Each now has its cause, its impact and the mitigation that was implemented. No rule, threshold or acceptance criterion changed. |
+| 1.6 | 6 December 2026 | **The order-status fact carries a branch key, and §2 now has an ERD.** Drawing the diagram is what exposed it: `fct_daily_order_status` is keyed `(business_date, branch_key, status_key)` and references three dimensions, but §2 said `(business_date, status_key)` with two — and `PRIMARY_KEY` and `FK_PREDICATE` in `loader.py` said the same. The reject predicate therefore never checked `dim_branch`, so a row with an unresolvable branch would have passed staging and aborted the whole `COPY` at the constraint, which is precisely the failure the staging exists to prevent; L9 would also have reported two branches' rows as duplicate keys on the same day. Both are corrected. §2.1b adds the entity relationship diagram the finals rubric asks for. No rule, threshold or acceptance criterion changed. |
