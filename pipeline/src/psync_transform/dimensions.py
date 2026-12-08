@@ -288,7 +288,10 @@ _DROP_INCOMING_ITEM_SQL = "drop table if exists incoming_item"
 _INCOMING_ITEM_SQL = r"""
 create temp table incoming_item on commit drop as
 with catalogue as (
-    select 'name:' || regexp_replace(btrim(lower(i.name)), '\s+', ' ', 'g') as item_ref,
+    -- The branch code is part of identity: the reseeded source holds one copy of each catalogue
+    -- item per branch, so a name alone is no longer unique. Sale lines are qualified the same way
+    -- below, which keeps name-based matching for the lines with no catalogue id.
+    select 'name:' || b.code || ':' || regexp_replace(btrim(lower(i.name)), '\s+', ' ', 'g') as item_ref,
            regexp_replace(btrim(i.name), '\s+', ' ', 'g')                    as item_name,
            i.source_id                                                       as inventory_item_id,
            upper(regexp_replace(btrim(i.sku), '\s+', ' ', 'g'))              as sku,
@@ -301,12 +304,15 @@ with catalogue as (
            i.cost_price                                                      as unit_cost,
            true                                                              as is_catalogue_item
     from public.stg_inventory_items i
+    join public.dim_branch b
+      on b.branch_id = i.branch_id
+     and b.is_current
     where i.run_id = %(run_id)s
 ),
 sold as (
     -- A line with no name has no product identity at all. It is not dropped here: rule C-01
     -- quarantines it when the facts are built, so the revenue stays visible as rejected.
-    select 'name:' || regexp_replace(btrim(lower(s.name)), '\s+', ' ', 'g') as item_ref,
+    select 'name:' || b.code || ':' || regexp_replace(btrim(lower(s.name)), '\s+', ' ', 'g') as item_ref,
            -- One identity per normalised name, so the display name must not depend on which row
            -- arrived first. The alphabetically first spelling is arbitrary but stable.
            min(regexp_replace(btrim(s.name), '\s+', ' ', 'g'))               as item_name,
@@ -318,6 +324,9 @@ sold as (
     join public.stg_sales_transactions t
       on t.run_id = s.run_id
      and t.source_id = s.transaction_id
+    join public.dim_branch b
+      on b.branch_id = t.branch_id
+     and b.is_current
     where s.run_id = %(run_id)s
       and s.name is not null
       and btrim(s.name) <> ''
