@@ -169,8 +169,11 @@ select i.source_id,
 from public.stg_sales_transaction_items i
 join incoming_sale s
   on s.transaction_id = i.transaction_id
+join public.dim_branch b
+  on b.branch_key = s.branch_key
+ and b.is_current
 left join public.dim_item d
-       on d.item_ref = 'name:' || regexp_replace(btrim(lower(i.name)), '\s+', ' ', 'g')
+       on d.item_ref = 'name:' || b.code || ':' || regexp_replace(btrim(lower(i.name)), '\s+', ' ', 'g')
       and d.valid_from <= s.business_date
       and (d.valid_to is null or s.business_date < d.valid_to)
 where i.run_id = %(run)s
@@ -610,13 +613,13 @@ select i.source_id,
        d.item_key,
        b.branch_key
 from public.stg_inventory_items i
-join public.dim_item d
-  on d.item_ref = 'name:' || regexp_replace(btrim(lower(i.name)), '\s+', ' ', 'g')
- and d.is_current
 left join public.dim_branch b
        on b.branch_id = i.branch_id
       and b.valid_from <= %(target)s
       and (b.valid_to is null or %(target)s < b.valid_to)
+join public.dim_item d
+  on d.item_ref = 'name:' || b.code || ':' || regexp_replace(btrim(lower(i.name)), '\s+', ' ', 'g')
+ and d.is_current
 where i.run_id = %(run)s
 """
 
