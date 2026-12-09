@@ -56,6 +56,15 @@ Each exits 0 when its result may be handed on and 1 when it may not, so a schedu
   the whole batch in one transaction, runs L1–L6 before opening it and L7–L13 before committing, and
   records a verdict. Only `APPROVED` and `APPROVED WITH WARNING` publish; the other two roll back.
 
+To demonstrate the stages creating everything from scratch, clear the outputs first. The command is a
+dry run by default and keeps both migration ledgers, the seeded status dimension and the submission
+archive:
+
+```bash
+python reset_demo.py             # list exactly what would be removed
+python reset_demo.py --execute   # remove it, then run the three stages again
+```
+
 ## The evidence folder
 
 Everything a run leaves behind lives in one folder, `data/`, named by `PSYNC_DATA_DIR` (default: the
